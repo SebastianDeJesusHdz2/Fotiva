@@ -1,0 +1,24 @@
+viewbox 0 0 256 256
+fill '#222c23'
+roundrectangle 7,7 249,249 56,56
+fill none
+stroke '#455943'
+stroke-width 3
+roundrectangle 8,8 248,248 55,55
+fill '#c5da97'
+stroke none
+roundrectangle 42,77 214,189 23,23
+roundrectangle 81,62 141,89 9,9
+fill '#2b3828'
+circle 128,133 128,177
+fill '#a5c277'
+circle 128,133 128,169
+fill '#31402d'
+polygon 128,106 151,119 151,146 128,160 105,146 105,119
+fill '#577344'
+polygon 128,106 151,119 137,122 118,112
+polygon 151,119 151,146 140,140 137,122
+polygon 128,160 105,146 117,142 140,153
+polygon 105,146 105,119 116,126 117,142
+fill '#627749'
+circle 189,100 189,107

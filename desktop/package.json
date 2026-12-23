@@ -1,0 +1,11 @@
+{
+  "name": "fotiva",
+  "productName": "Fotiva",
+  "version": "1.0.0",
+  "private": true,
+  "main": "main.cjs",
+  "dependencies": {
+    "exifr": "7.1.3",
+    "saxes": "6.0.0"
+  }
+}

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+app_directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+exec "$app_directory/Fotiva" --class=org.fotiva.Fotiva --disable-setuid-sandbox "$@"

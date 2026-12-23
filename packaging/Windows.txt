@@ -1,0 +1,19 @@
+Fotiva · Windows de 64 bits
+
+Extrae el ZIP completo y abre Fotiva.exe dentro de la carpeta Fotiva.
+Para mover el programa, mueve la carpeta completa con sus archivos.
+Puedes anclar Fotiva.exe al Inicio o a la barra de tareas.
+
+Sony α6000 por Wi-Fi directo
+En la cámara elige Inalámbrico, Enviar a smartphone y Selecc. en smartphone.
+Conecta tu computadora a la red DIRECT que muestra la cámara y, desde
+Importar, pulsa Conectar cámara. El modo de fábrica entrega JPEG.
+
+JPEG y RAW originales por USB
+En la cámara, elige Almacenam. masivo en Conexión USB. En Importar elige
+Sony · USB (JPEG y RAW). También puedes abrir la carpeta DCIM en Tarjeta o
+carpeta local. Si PlayMemories Home recibió originales mediante Enviar a
+ordenador, puedes seleccionar su carpeta desde esa misma opción.
+
+Si ya tienes Recipe Lab en la cámara, su modo de transferencia por
+Wi-Fi directo ofrece originales JPEG y ARW.

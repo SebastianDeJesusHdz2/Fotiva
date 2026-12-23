@@ -1,0 +1,8 @@
+{
+  "name": "fotiva-build",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "resedit": "3.1.1"
+  }
+}

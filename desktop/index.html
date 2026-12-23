@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Importar fotos</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="camera">
+      <img src="icon.png" alt="" width="45" height="45">
+      <div><strong>Sony α6000</strong><small>ILCE-6000</small></div>
+    </div>
+    <nav aria-label="Secciones">
+      <button type="button" data-tab="importar" aria-current="page"><span aria-hidden="true">↧</span> Importar</button>
+      <button type="button" data-tab="biblioteca"><span aria-hidden="true">▤</span> Biblioteca</button>
+    </nav>
+    <div class="side-bottom">
+      <div id="connection-state" class="connection" role="status">Sin conexión</div>
+      <div class="destination">
+        <small>Carpeta de destino</small>
+        <div id="destination" class="destination-path"></div>
+        <div class="destination-actions">
+          <button id="destination-change" type="button" class="link">Cambiar</button>
+          <button id="destination-open" type="button" class="link">Abrir</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <section id="importar" class="panel">
+      <header class="page-header">
+        <div><h1>Importar fotos</h1><p>Transfiere tus tomas de la cámara a la computadora.</p></div>
+      </header>
+      <div class="connect-card">
+        <div class="connect-body">
+          <h2>Fuente de las fotos</h2>
+          <form id="connect-form">
+            <label class="field">Origen
+              <select id="source">
+                <option value="sony">Sony · Wi-Fi directo (JPEG)</option>
+                <option value="usb">Sony · USB (JPEG y RAW)</option>
+                <option value="folder">Tarjeta o carpeta local</option>
+                <option value="recipe">Recipe Lab · Wi-Fi directo (JPEG y RAW)</option>
+              </select>
+            </label>
+            <details id="address-wrap">
+              <summary>Dirección manual de la cámara</summary>
+              <label class="field">IPv4 local <input id="address" placeholder="Detectar automáticamente" inputmode="decimal" autocomplete="off"></label>
+            </details>
+            <p id="source-hint" class="hint">En la cámara, abre Inalámbrico → Enviar a smartphone → Selecc. en smartphone. Conecta la computadora a la red DIRECT que aparece en pantalla.</p>
+            <button id="connect" type="submit" class="primary">Conectar cámara</button>
+          </form>
+        </div>
+        <div class="lens-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <section id="incoming" hidden aria-labelledby="incoming-title">
+        <div class="section-bar">
+          <div><h2 id="incoming-title">Fotos disponibles</h2><p id="source-summary" class="hint"></p></div>
+          <button id="import-start" type="button" class="primary" disabled>Importar selección</button>
+        </div>
+        <div class="filters" role="group" aria-label="Selección de formatos">
+          <label><input id="filter-jpg" type="checkbox" checked> JPEG</label>
+          <label><input id="filter-arw" type="checkbox" checked> RAW</label>
+          <button id="select-all" type="button" class="link">Seleccionar visibles</button>
+          <button id="select-none" type="button" class="link">Quitar selección</button>
+        </div>
+        <div id="progress-wrap" class="progress-wrap" hidden>
+          <div><span id="progress-label"></span><button id="import-cancel" type="button" class="link">Cancelar</button></div>
+          <progress id="progress" aria-label="Progreso de importación"></progress>
+        </div>
+        <div id="source-grid" class="gallery"></div>
+        <button id="source-more" type="button" class="secondary more" hidden>Mostrar más</button>
+      </section>
+    </section>
+
+    <section id="biblioteca" class="panel" hidden>
+      <header class="page-header"><div><h1>Biblioteca</h1><p id="library-count">Fotos importadas</p></div></header>
+      <div id="library-empty" class="empty" hidden><h2>Aún no hay fotos importadas</h2><button id="go-import" class="secondary" type="button">Ir a Importar</button></div>
+      <div id="library-grid" class="gallery"></div>
+      <button id="library-more" type="button" class="secondary more" hidden>Mostrar más</button>
+    </section>
+
+    <div id="status" role="status" hidden></div>
+  </main>
+
+  <dialog id="viewer">
+    <div class="viewer-bar">
+      <div><h2 id="viewer-title"></h2><p id="viewer-detail"></p></div>
+      <div class="viewer-actions">
+        <button id="export-preview" type="button" class="secondary">Guardar vista JPEG</button>
+        <button id="reveal" type="button" class="secondary" hidden>Mostrar archivo</button>
+        <form method="dialog"><button type="submit" class="secondary" aria-label="Cerrar vista">Cerrar</button></form>
+      </div>
+    </div>
+    <div id="viewer-image" class="viewer-image"><span>Cargando vista…</span></div>
+  </dialog>
+</body>
+</html>

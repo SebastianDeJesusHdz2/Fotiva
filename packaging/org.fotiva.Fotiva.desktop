@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Fotiva
+Comment=Importa y revisa fotos de tu Sony α6000
+Exec=Fotiva
+Icon=org.fotiva.Fotiva
+Terminal=false
+StartupNotify=true
+StartupWMClass=org.fotiva.Fotiva
+Categories=Graphics;Photography;

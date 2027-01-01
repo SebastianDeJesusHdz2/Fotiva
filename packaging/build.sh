@@ -67,3 +67,16 @@ ln -sfn "$windows" "$win_root/Fotiva"
 rm -f -- dist/.Fotiva-Windows-x64.tmp.zip
 (cd "$win_root"; zip -q -r "$base/dist/.Fotiva-Windows-x64.tmp.zip" Fotiva)
 mv -f -- dist/.Fotiva-Windows-x64.tmp.zip dist/Fotiva-Windows-x64.zip
+
+node --input-type=module <<'JS'
+import fs from 'node:fs';
+import {createHash} from 'node:crypto';
+const image=fs.readFileSync('dist/Fotiva.AppImage');
+const template=fs.readFileSync('packaging/instalar.sh','utf8')
+  .replace('@ICONO@',fs.readFileSync('assets/fotiva.png').toString('base64'))
+  .replace('@SHA256@',createHash('sha256').update(image).digest('hex'));
+fs.writeFileSync('dist/Fotiva-Linux-x86_64.run',template,{mode:0o755});
+fs.appendFileSync('dist/Fotiva-Linux-x86_64.run',image);
+JS
+makensis packaging/instalador.nsi
+(cd dist; sha256sum Fotiva.AppImage Fotiva-Linux-x86_64.run Fotiva-Windows-x64{.zip,-Setup.exe} > SHA256SUMS.txt)

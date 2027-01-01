@@ -4,7 +4,16 @@ const path = require('node:path');
 const { isIPv4 } = require('node:net');
 const { SaxesParser } = require('saxes');
 
-const pictureTypes = /\.(jpe?g|arw)$/i;
+const pictureTypes = /\.(jpe?g|arw|nef|cr2|cr3|dng|raf|rw2|orf|srw|pef|mp4|mov|m4v|mts|m2ts|avi|mxf|mpg|mpeg|mkv|webm)$/i;
+function mediaType(name) {
+  if (/\.jpe?g$/i.test(name)) return 'jpg';
+  return /\.(mp4|mov|m4v|mts|m2ts|avi|mxf|mpg|mpeg|mkv|webm)$/i.test(name) ? 'video' : 'arw';
+}
+function labelFor(name) {
+  const ext = path.extname(name).slice(1).toUpperCase();
+  return mediaType(name) === 'jpg' ? 'JPEG original' : (mediaType(name) === 'video' ? 'Vídeo ' : 'RAW ') + ext;
+}
+
 
 function request(url, options = {}) {
   const { signal, method = 'GET', headers = {}, body } = options;
@@ -105,20 +114,36 @@ function sonyItem(node, base, group) {
   if (!title) return null;
   const resources = node.children.filter((item) => item.name === 'res').flatMap(({ text, attrs }) => {
     text = text.trim();
-    if (!text || !attrs.protocolInfo?.toLowerCase().includes('image/jpeg')) return [];
+    const mime = (attrs.protocolInfo || '').split(':')[2]?.toLowerCase() || '';
+    const video = mime.startsWith('video/') || (mime === 'application/octet-stream' && pictureTypes.test(title) && mediaType(title) === 'video');
+    if (!text || (!video && mime !== 'image/jpeg')) return [];
     let url;
     try { url = new URL(text, base); } catch { return []; }
     if (url.protocol !== 'http:' || url.hostname !== base.hostname || url.username || url.password) return [];
     const [width, height] = dimensions(attrs.resolution);
-    return [{ url, width, height, size: number(attrs.size),
+    return [{ url, width, height, video, mime, size: number(attrs.size),
       reduced: /JPEG_(?:TN|SM|MED)(?:\W|$)/i.test(attrs.protocolInfo),
       thumbnail: /JPEG_(?:TN|SM)(?:\W|$)/i.test(attrs.protocolInfo) }];
   });
   if (!resources.length) return null;
-  resources.sort((a, b) => Number(a.reduced) - Number(b.reduced) ||
+  resources.sort((a, b) => Number(b.video) - Number(a.video) || Number(a.reduced) - Number(b.reduced) ||
     Number(Boolean(b.size)) - Number(Boolean(a.size)) || resolution(b) - resolution(a) || b.size - a.size);
   const best = resources[0];
   const thumbnail = resources.filter((item) => item.thumbnail).sort((a, b) => resolution(b) - resolution(a))[0];
+  const movie = pictureTypes.test(title) && mediaType(title) === 'video';
+  if (best.video) {
+    const extensions = { 'video/mp4': '.MP4', 'video/quicktime': '.MOV', 'video/mp2t': '.MTS',
+      'video/vnd.dlna.mpeg-tts': '.MTS', 'video/mpeg': '.MPG', 'video/x-msvideo': '.AVI',
+      'video/x-matroska': '.MKV', 'video/webm': '.WEBM' };
+    const ext = path.extname(best.url.pathname);
+    const suffix = pictureTypes.test(ext) && mediaType(ext) === 'video' ? ext : extensions[best.mime];
+    if (!movie && !suffix) return null;
+    const name = pictureName(movie ? title : title + suffix);
+    return { name, type: 'video', label: labelFor(name), group: group + '/' + name,
+      date: child(node,'date')?.text.trim() || '', size: best.size, width: best.width, height: best.height,
+      remote: best.url, thumb: resources.find(item => !item.video)?.url };
+  }
+  if (movie || /videoItem/i.test(child(node, 'class')?.text || '')) return null;
   const raw = /\.arw$/i.test(title) || node.children.some((item) =>
     /ARW|RAW/i.test(item.name) && /^(1|true|arw|raw)$/i.test(item.text.trim()));
   const name = pictureName(title.replace(/\.(arw|jpeg|jpg)$/i, '') + '.JPG');
@@ -131,8 +156,8 @@ function sonyItem(node, base, group) {
   };
 }
 
-async function sonyList(base, signal) {
-  const endpoint = new URL('/upnp/control/ContentDirectory', base);
+async function sonyList(base, signal, generic = false) {
+  const endpoint = generic ? base : new URL('/upnp/control/ContentDirectory', base);
   const namespace = 'urn:schemas-upnp-org:service:ContentDirectory:1';
   const seen = new Set();
   const entries = [];
@@ -171,8 +196,30 @@ async function sonyList(base, signal) {
       if (offset >= 100000) throw new Error('El catálogo supera las 100 000 entradas.');
     }
   }
-  await browse('PhotoRoot', 'Sony', 0);
-  return { camera: 'Sony α6000', entries };
+  if (generic) {
+    await browse('0', 'DLNA', 0);
+    return { camera: 'Cámara DLNA', entries };
+  }
+  let photoError;
+  try { await browse('PhotoRoot', 'Sony', 0); }
+  catch (error) {
+    signal?.throwIfAborted();
+    if (error.status!==500 && error.status!==404 && !error.message.includes('catálogo no reconocido')) throw error;
+    photoError=error;
+  }
+  const start = entries.length;
+  if (!entries.some(item => item.type === 'video')) {
+    for (const root of ['VideoRoot', 'MovieRoot']) {
+      try { await browse(root, 'Sony', 0); } catch { signal?.throwIfAborted(); }
+      if (entries.slice(start).some(item => item.type === 'video')) break;
+    }
+  }
+  if (!entries.length && photoError) throw photoError;
+  const unique = new Map();
+  for (const [i, item] of entries.entries()) {
+    if (i < start || item.type === 'video') unique.set(item.remote.href, item);
+  }
+  return { camera: 'Sony α6000', entries: [...unique.values()] };
 }
 
 async function recipeLabList(base, signal) {
@@ -190,7 +237,7 @@ async function recipeLabList(base, signal) {
     const parts = file.path.split('/');
     if (parts.some((part) => !part || part === '.' || part === '..' || part.includes('\\'))) return [];
     const name = pictureName(parts.at(-1));
-    const type = /\.arw$/i.test(name) ? 'arw' : 'jpg';
+    const type = mediaType(name);
     const preview = new URL('/api/preview', base);
     preview.searchParams.set('path', file.path);
     const thumb = new URL(preview);
@@ -198,7 +245,7 @@ async function recipeLabList(base, signal) {
     preview.searchParams.set('size', 'large');
     const timestamp = Number(file.modified);
     return [{ name, type, group: file.path.replace(pictureTypes, '').toLowerCase(),
-      label: type === 'arw' ? 'RAW original' : 'JPEG original',
+      label: labelFor(name),
       date: Number.isFinite(timestamp) && timestamp > 0 && timestamp < 8.64e15 ? new Date(timestamp).toISOString() : '',
       size: file.size, remote: new URL('/files/' + parts.map(encodeURIComponent).join('/'), base),
       preview, thumb, ranges: true }];
@@ -219,10 +266,10 @@ async function localList(directory, signal) {
       if (file.isDirectory()) await visit(location, depth + 1);
       if (!file.isFile() || !pictureTypes.test(file.name)) continue;
       const info = await fs.lstat(location);
-      const type = /\.arw$/i.test(file.name) ? 'arw' : 'jpg';
+      const type = mediaType(file.name);
       if (!info.isFile() || !info.size) continue;
       entries.push({ name: pictureName(file.name), file: location, size: info.size, type,
-        label: type === 'arw' ? 'RAW original' : 'JPEG original', date: info.mtime.toISOString(),
+        label: labelFor(file.name), date: info.mtime.toISOString(),
         group: path.relative(directory, location).replace(pictureTypes, '').toLowerCase(),
         stat: info });
     }
@@ -231,4 +278,4 @@ async function localList(directory, signal) {
   return { camera: path.basename(directory) || directory, entries };
 }
 
-module.exports = { cameraUrl, collect, localList, pictureTypes, recipeLabList, request, sonyList };
+module.exports = { mediaType, cameraUrl, collect, localList, pictureTypes, recipeLabList, request, sonyList };

@@ -36,7 +36,7 @@ async function query(expression) {
 }
 
 try {
-  assert.equal(await query('document.querySelector("h1").textContent'), 'Importar fotos');
+  assert.equal(await query('document.querySelector("h1").textContent'), 'Importar fotos y vídeos');
   assert.equal(await query('Array.from(document.querySelectorAll("h1, h2, .camera, nav")).some((element) => element.textContent.includes("Fotiva"))'), false);
   assert.ok(await query('window.studio.initial().then((x) => typeof x.destination === "string")'));
   assert.equal(await query('document.querySelector("[data-tab=recetas]")'), null);

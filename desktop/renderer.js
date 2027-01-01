@@ -49,14 +49,18 @@ function destination(value) {
 
 function sourceHint() {
   const value = $('source').value;
-  const folder = value === 'folder';
+  const folder = ['folder','card'].includes(value);
+  $('address-wrap').open=value==='dlna';
+  $('address').placeholder=value==='dlna'?'http://192.168.1.1:8080/control/…':'Detectar automáticamente';
   $('address-wrap').hidden = folder || value === 'usb';
   $('connect').textContent = folder ? 'Elegir carpeta' : 'Conectar cámara';
   const messages = {
-    sony: 'En la cámara, abre Inalámbrico → Enviar a smartphone → Selecc. en smartphone. Conecta la computadora a la red DIRECT que aparece en pantalla. Este modo recibe JPEG, incluida la conversión de los RAW que ofrezca la cámara.',
-    usb: 'Conecta la Sony α6000 por USB, enciéndela y elige Almacenam. masivo en Conexión USB. Se copiarán los JPEG y ARW que selecciones.',
-    folder: 'Abre DCIM de una tarjeta o una carpeta que ya reciba fotos, por ejemplo mediante PlayMemories Home. Puedes importar los JPEG y ARW que estén allí.',
-    recipe: 'Con Recipe Lab disponible en tu cámara, abre su modo de transferencia y conecta la computadora a la red DIRECT que aparece en pantalla. Esta fuente ofrece JPEG y ARW de la tarjeta.'
+    sony: 'En la α6000, elige Enviar a smartphone y conéctate a su red DIRECT. Recibe JPEG y los MP4 publicados. Para ARW y AVCHD, usa USB.',
+    usb: 'Enciende la Sony y elige Almacenamiento masivo. Se buscarán fotos y vídeos en la tarjeta.',
+    card: 'Elige la raíz de la unidad USB montada. Se explorarán DCIM, PRIVATE, MP_ROOT y otras carpetas de cámara.',
+    folder: 'Elige una carpeta local o de red. Se incluirán las subcarpetas.',
+    dlna: 'En la misma red, introduce la URL HTTP de control ContentDirectory del servidor DLNA de la cámara.',
+    recipe: 'Con Recipe Lab activo, conecta la computadora a la red de la cámara. Solo aparecen los formatos publicados por el dispositivo.'
   };
   $('source-hint').textContent = messages[value];
 }
@@ -64,7 +68,7 @@ function sourceHint() {
 function busy(flag) {
   state.busy = flag;
   for (const id of ['connect', 'source', 'address', 'destination-change', 'filter-jpg',
-    'select-all', 'select-none']) $(id).disabled = flag;
+    'filter-video', 'select-all', 'select-none']) $(id).disabled = flag;
   $('filter-arw').disabled = flag || ($('incoming').hidden === false && !state.photos.some((photo) => photo.type === 'arw'));
   for (const checkbox of $('source-grid').querySelectorAll('input[type=checkbox]')) checkbox.disabled = flag;
   updateSelection();
@@ -73,23 +77,24 @@ function busy(flag) {
 function groupPhotos(photos) {
   const groups = new Map();
   for (const photo of photos) {
-    const members = groups.get(photo.group) || [];
+    const members = groups.get(photo.type==='video'?photo.id:photo.group) || [];
     // Two same-format entries with the same title can be separate exposures.
     if (members.some((item) => item.type === photo.type)) groups.set(photo.id, [photo]);
     else {
       members.push(photo);
-      groups.set(photo.group, members);
+      groups.set(photo.type==='video'?photo.id:photo.group, members);
     }
   }
   return [...groups.values()];
 }
 
 function visiblePhotos() {
-  return state.photos.filter((photo) => $(photo.type === 'jpg' ? 'filter-jpg' : 'filter-arw').checked);
+  return state.photos.filter((photo) => $('filter-'+photo.type).checked);
 }
 
 function updateSelection() {
   const count = state.selected.size;
+  $('selected-size').textContent=readableBytes(state.photos.reduce((sum,p)=>sum+(state.selected.has(p.id)?p.size:0),0));
   $('import-start').disabled = state.busy || !count;
   $('import-start').textContent = count ? 'Importar (' + count + ')' : 'Importar selección';
 }
@@ -101,6 +106,7 @@ const observer = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
     observer.unobserve(entry.target);
+    if(entry.target.loadVideo) { entry.target.loadVideo(); continue; }
     pendingPreviews.push(entry.target);
   }
   runPreviews();
@@ -134,7 +140,9 @@ function runPreviews() {
       const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
       previewUrls.set(target, url);
       showImage(target, url, orientation);
-    }).catch(() => {}).finally(() => {
+    }).catch(() => {
+      if(target.isConnected && target.dataset.raw) target.textContent='RAW · Abrir para revelar';
+    }).finally(() => {
       rendering--;
       runPreviews();
     });
@@ -148,6 +156,8 @@ function photoCard(group, local) {
   const thumbnail = textElement('button', 'Vista previa', 'photo-preview');
   thumbnail.type = 'button';
   thumbnail.dataset.id = primary.id;
+  if(primary.type==='arw' && local) thumbnail.dataset.raw='1';
+  if(primary.type==='video') thumbnail.textContent='▶  '+primary.label;
   thumbnail.setAttribute('aria-label', 'Ver ' + primary.name);
   thumbnail.addEventListener('click', () => showViewer(primary, local));
   const info = document.createElement('div');
@@ -175,16 +185,35 @@ function photoCard(group, local) {
     format.append(checkbox, document.createTextNode(details));
     info.append(format);
   }
+  if(local) decorateCard(card,info,primary);
   card.append(thumbnail, info);
+  if(primary.type==='video' && local){
+    thumbnail.loadVideo=()=>{
+    const video=document.createElement('video');
+    video.preload='metadata';video.muted=true;video.src='fotiva://media/'+primary.id;
+    video.onloadedmetadata=()=>{video.currentTime=Math.min(0.2,video.duration/2);};
+    video.onseeked=()=>{
+      if(!thumbnail.isConnected || !video.videoWidth)return;
+      const c=document.createElement('canvas'); c.width=360; c.height=Math.min(540,360*video.videoHeight/video.videoWidth);
+      c.getContext('2d').drawImage(video,0,0,c.width,c.height);
+      thumbnail.replaceChildren(c,textElement('span','▶','play-badge'));
+      video.removeAttribute('src');video.load();
+    };
+    };
+  }
   observer.observe(thumbnail);
   return card;
 }
 
 function renderGrid(grid, more, photos, limit, local) {
   cleanPreviews(grid);
-  const groups = groupPhotos(photos);
-  grid.replaceChildren(...groups.slice(0, limit).map((group) => photoCard(group, local)));
-  more.hidden = limit >= groups.length;
+  const groups=groupPhotos(photos);
+  const from=Math.max(0,limit-72);
+  grid.replaceChildren(...groups.slice(from,limit).map(group=>photoCard(group,local)));
+  more.hidden=limit>=groups.length;
+  more.textContent='Siguiente página →';
+  const back=$(more.id+'-back');
+  back.hidden=from===0;
 }
 
 function sourceGrid() {
@@ -195,10 +224,14 @@ function sourceGrid() {
 }
 
 function renderLibrary() {
-  const count = state.library.length;
+  const filtered=libraryItems();
+  const count = filtered.length;
+  $("library-empty").querySelector("h2").textContent=state.library.length?"Sin coincidencias":"Aún no hay archivos importados";
+  if(state.libraryLimit-72>=count) state.libraryLimit=72;
+  updateBatch();
   $('library-count').textContent = count === 1 ? '1 archivo importado' : count + ' archivos importados';
   $('library-empty').hidden = Boolean(count);
-  renderGrid($('library-grid'), $('library-more'), state.library, state.libraryLimit, true);
+  renderGrid($('library-grid'), $('library-more'), filtered, state.libraryLimit, true);
 }
 
 async function chooseTab(tab) {
@@ -209,7 +242,7 @@ async function chooseTab(tab) {
     else button.removeAttribute('aria-current');
     $(button.dataset.tab).hidden = button.dataset.tab !== tab;
   }
-  document.title = { importar: 'Importar fotos', biblioteca: 'Biblioteca' }[tab];
+  document.title = { importar: 'Importar fotos y vídeos', biblioteca: 'Biblioteca' }[tab];
   if (tab === 'biblioteca') {
     try { state.library = await ui.library(); renderLibrary(); }
     catch (error) { notice(error.message, true); }
@@ -218,13 +251,14 @@ async function chooseTab(tab) {
 
 async function showViewer(photo, local) {
   const viewer = $('viewer');
+  beginView(photo,local);
   const token = ++viewerToken;
   $('viewer-title').textContent = photo.name;
   $('viewer-detail').textContent = [
-    photo.label, photo.type === 'arw' ? 'Vista JPEG incrustada' : '',
+    photo.label, photo.type === 'arw' ? 'Vista previa RAW' : '',
     photo.width && photo.height ? photo.width + ' × ' + photo.height : '',
     readableBytes(photo.size), readableDate(photo.date), photo.model,
-    photo.iso ? 'ISO ' + photo.iso : '', photo.aperture ? 'ƒ/' + photo.aperture : ''
+    photo.lens, photo.focal?photo.focal+' mm':'',photo.shutter?(photo.shutter<1?'1/'+Math.round(1/photo.shutter):photo.shutter)+' s':'',photo.iso ? 'ISO ' + photo.iso : '', photo.aperture ? 'ƒ/' + photo.aperture : ''
   ].filter(Boolean).join(' · ');
   $('viewer-image').replaceChildren(textElement('span', 'Cargando vista…'));
   $('export-preview').disabled = true;
@@ -241,12 +275,23 @@ async function showViewer(photo, local) {
   $('reveal').hidden = !local;
   $('reveal').onclick = () => ui.reveal(photo.id).catch((error) => notice(error.message, true));
   if (!viewer.open) viewer.showModal();
+  if(photo.type==='video') {
+    const video=document.createElement('video');
+    video.controls=true;
+    video.onerror=()=> $('message').textContent='Códec no compatible. El original se puede copiar.';
+    if(local || !photo.remoteOnly) {
+      video.src='fotiva://media/'+photo.id;
+      $('viewer-image').replaceChildren(video);
+    } else $('viewer-image').textContent='Importa el vídeo para verlo en la biblioteca.';
+    return;
+  }
   try {
     const { bytes, orientation } = await ui.preview(photo.id, true);
     if (viewerToken !== token || !viewer.open) return;
     if (viewerUrl) URL.revokeObjectURL(viewerUrl);
     viewerUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
     showImage($('viewer-image'), viewerUrl, orientation);
+    $('message').textContent='';
     $('export-preview').disabled = false;
   } catch (error) {
     if (viewerToken === token && viewer.open) $('viewer-image').replaceChildren(textElement('span', error.message));
@@ -276,6 +321,7 @@ $('connect-form').addEventListener('submit', async (event) => {
     $('connection-state').classList.add('online');
     $('incoming').hidden = false;
     sourceGrid();
+    $('source-name').textContent = result.camera;
     if (!result.photos.length) notice('La fuente está conectada. Todavía no hay fotos disponibles.');
   } catch (error) {
     notice(error.message + ((kind === 'folder' || kind === 'usb') ? '' : '\nComprueba el modo de transferencia y la red DIRECT.'), true);
@@ -283,7 +329,7 @@ $('connect-form').addEventListener('submit', async (event) => {
     busy(false);
   }
 });
-for (const id of ['filter-jpg', 'filter-arw']) $(id).addEventListener('change', () => {
+for (const id of ['filter-jpg', 'filter-arw','filter-video']) $(id).addEventListener('change', () => {
   const shown = new Set(visiblePhotos().map((photo) => photo.id));
   state.selected = new Set([...state.selected].filter((id) => shown.has(id)));
   sourceGrid();
@@ -293,8 +339,8 @@ $('select-all').addEventListener('click', () => {
   sourceGrid();
 });
 $('select-none').addEventListener('click', () => { state.selected.clear(); sourceGrid(); });
-$('source-more').addEventListener('click', () => { state.sourceLimit += 72; sourceGrid(); });
-$('library-more').addEventListener('click', () => { state.libraryLimit += 72; renderLibrary(); });
+$('source-more').addEventListener('click', () => { state.sourceLimit += 72; sourceGrid(); $('incoming').scrollIntoView(); });
+$('library-more').addEventListener('click', () => { state.libraryLimit += 72; renderLibrary(); window.scrollTo(0,0); });
 $('destination-change').addEventListener('click', async () => {
   try { const value = await ui.chooseDestination(); if (value) destination(value); }
   catch (error) { notice(error.message, true); }
@@ -308,7 +354,7 @@ $('import-start').addEventListener('click', async () => {
   sourceGrid();
   notice('');
   try {
-    const result = await ui.startImport([...state.selected]);
+    const result = await ui.startImport({ids:[...state.selected],byDate:$('by-date').checked,sessionName:$('session-name').value});
     state.selected = new Set(result.failed);
     const headline = [result.cancelled ? 'Importación cancelada' : '',
       result.copied + ' nuevos', result.skipped + ' duplicados', result.errors.length + ' errores'].filter(Boolean).join(' · ');
@@ -323,8 +369,9 @@ $('import-start').addEventListener('click', async () => {
   }
 });
 $('import-cancel').addEventListener('click', () => ui.cancelImport().catch((error) => notice(error.message, true)));
-ui.onProgress(({ position, total, name, bytes, size }) => {
+ui.onProgress(({ position, total, name, bytes, size, speed, left }) => {
   $('progress-label').textContent = position + ' / ' + total + ' · ' + name + (bytes ? ' · ' + readableBytes(bytes) : '');
+  if(speed) $('progress-label').textContent+=' · '+readableBytes(speed)+'/s'+(left==null?'':' · '+left+' s restantes');
   const progress = $('progress');
   progress.max = total;
   if (size) progress.value = position - 1 + Math.min(1, bytes / size);

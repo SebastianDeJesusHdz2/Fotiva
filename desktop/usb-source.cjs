@@ -16,8 +16,7 @@ async function isSonyDisk(basename) {
   while (directory && directory !== path.dirname(directory)) {
     const vendor = await readAttribute(directory, 'idVendor');
     if (vendor) {
-      const model = await readAttribute(directory, 'idProduct');
-      return vendor === '054c' && model === '07c4';
+      return vendor === '054c' && await readAttribute(directory,'idProduct') === '07c4';
     }
     directory = path.dirname(directory);
   }
@@ -98,13 +97,20 @@ async function cameraUSB(signal, ownedMounts) {
       }
     }
     if (!root) continue;
-    const dcim = path.join(root, 'DCIM');
-    const directory = await fs.lstat(dcim).catch(() => null);
-    if (!directory?.isDirectory()) continue;
-    const list = await localList(dcim, signal);
-    return { ...list, camera: 'Sony α6000 · USB', readOnlyRoot: await fs.realpath(root) };
+    const list = await scanCard(root, signal);
+    if (list.entries.length) return { ...list, camera: 'Sony · USB' };
   }
   throw new Error('La tarjeta no está disponible. Enciende la Sony, revisa que tenga tarjeta y elige Almacenam. masivo en Conexión USB.');
+}
+
+async function scanCard(root, signal) {
+  const entries = [];
+  for (const folder of await fs.readdir(root, { withFileTypes: true })) {
+    if (!folder.isDirectory() || !/^(DCIM|PRIVATE|AVCHD|MP_ROOT|VIDEO|MOVIE|M4ROOT|CLIPS001|CONTENTS)$/i.test(folder.name)) continue;
+    const list = await localList(path.join(root, folder.name), signal);
+    for (const entry of list.entries) entries.push({ ...entry, group: folder.name + '/' + entry.group });
+  }
+  return { entries, camera: 'USB · ' + path.basename(root), readOnlyRoot: await fs.realpath(root) };
 }
 
 async function unmountSony(device) {
@@ -134,4 +140,4 @@ async function assertOutsideCard(destination, root) {
   }
 }
 
-module.exports = { assertOutsideCard, cameraUSB, unmountSony };
+module.exports = { scanCard, assertOutsideCard, cameraUSB, unmountSony };

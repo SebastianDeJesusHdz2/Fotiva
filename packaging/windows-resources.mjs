@@ -13,8 +13,8 @@ for (const group of groups) {
 }
 for (const version of resedit.Resource.VersionInfo.fromEntries(resources.entries)) {
   for (const lang of version.getAllLanguagesForStringValues()) {
-    version.setFileVersion(1, 0, 0, 0, lang.lang);
-    version.setProductVersion(1, 0, 0, 0, lang.lang);
+    version.setFileVersion(2, 0, 0, 0, lang.lang);
+    version.setProductVersion(2, 0, 0, 0, lang.lang);
     version.setStringValues(lang, { FileDescription: 'Fotiva', ProductName: 'Fotiva',
       InternalName: 'Fotiva', OriginalFilename: 'Fotiva.exe', CompanyName: '' });
   }

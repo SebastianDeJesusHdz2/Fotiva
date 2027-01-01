@@ -9,7 +9,9 @@ const { saveEntry, inspectFile, readPreview } = require('../desktop/transfer.cjs
 const { isOnLink } = require('../desktop/camera-host.cjs');
 const { assertOutsideCard } = require('../desktop/usb-source.cjs');
 
-const fixture = path.resolve('.build/test-card/DCIM/100MSDCF');
+const synthetic=process.env.FOTIVA_SYNTHETIC==='1';
+const card=path.resolve(synthetic?'.build/synthetic-card':'.build/test-card');
+const fixture = path.join(card,'DCIM/100MSDCF');
 const scratch = path.resolve('.build/test-transfer');
 const rawPath = path.join(fixture, 'DSC00001.ARW');
 let jpeg;
@@ -42,7 +44,13 @@ function sonyResponse(req, res) {
 
 before(async () => {
   await fs.mkdir(scratch, { recursive: true });
+  if(synthetic) {
+    await fs.mkdir(fixture,{recursive:true});
+    const {execFileSync}=require('node:child_process');
+    execFileSync('magick',['-size','640x426','gradient:#273e30-#a4b572',path.join(fixture,'DSC00001.JPG')]);
+  }
   jpeg = await fs.readFile(path.join(fixture, 'DSC00001.JPG'));
+  if(synthetic) await fs.writeFile(rawPath,require('./synthetic.cjs').synthetic(jpeg));
   raw = await fs.readFile(rawPath);
   server = http.createServer((req, res) => {
     const location = new URL(req.url, 'http://127.0.0.1');
@@ -115,7 +123,7 @@ test('Sony: enumera subcarpetas y páginas, y rotula una conversión como JPEG',
   assert.equal((await fs.readdir(selected.sessionDir)).length, 1);
 });
 
-test('Recipe Lab: agrupa dos originales e importa un ARW real reanudando con rangos', async () => {
+test('Recipe Lab: agrupa dos originales e importa un archivo de prueba reanudando con rangos', async () => {
   const { entries } = await recipeLabList(url);
   assert.equal(entries.length, 2);
   assert.equal(entries[0].group, entries[1].group);
@@ -144,7 +152,7 @@ test('Una conexión interrumpida no publica un archivo parcial y se puede reinte
 });
 
 test('Carpeta: conserva bytes, miniatura RAW y metadatos, y rechaza un archivo renombrado', async () => {
-  const { entries } = await localList(path.resolve('.build/test-card'));
+  const { entries } = await localList(card);
   assert.equal(entries.length, 2);
   const selected = await setupEntry(entries.find((entry) => entry.type === 'arw'));
   const thumb = await readPreview(selected.entry, true);
@@ -158,7 +166,7 @@ test('Carpeta: conserva bytes, miniatura RAW y metadatos, y rechaza un archivo r
 });
 
 test('Flujo de importación: retiene ambas fotos si el nombre coincide pero los bytes difieren', async () => {
-  const { entries } = await localList(path.resolve('.build/test-card'));
+  const { entries } = await localList(card);
   const selected = await setupEntry(entries.find((entry) => entry.type === 'jpg'));
   const first = await saveEntry(selected);
   const alternate = Buffer.concat([jpeg, Buffer.from('different')]);

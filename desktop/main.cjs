@@ -1,12 +1,12 @@
-const { app, BrowserWindow, dialog, ipcMain, shell, session, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, session, Menu, nativeImage, protocol, net } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { localList } = require('./sources.cjs');
 const { connectCamera } = require('./camera-host.cjs');
 const { inspectFile, readPreview, saveEntry } = require('./transfer.cjs');
-const { assertOutsideCard, cameraUSB, unmountSony } = require('./usb-source.cjs');
+const { scanCard, assertOutsideCard, cameraUSB, unmountSony } = require('./usb-source.cjs');
 
 const appId = 'org.fotiva.Fotiva';
 const page = path.join(__dirname, 'index.html');
@@ -16,8 +16,9 @@ if (process.platform === 'win32') app.setAppUserModelId(appId);
 
 let mainWindow;
 let state;
-let stateFile;
-let stateQueue = Promise.resolve();
+let catalog;
+let thumbnails;
+protocol.registerSchemesAsPrivileged([{ scheme: 'fotiva', privileges: { standard:true, secure:true, stream:true } }]);
 let active;
 let connecting;
 let importing;
@@ -32,38 +33,39 @@ function sendUpdate(data) {
 
 function visible(entry) {
   const { id, name, label, group, date, width, height, size, type, orientation, model,
-    iso, shutter, aperture, importedAt } = entry;
-  return { id, name, label, group, date, width, height, size, type, orientation, model,
-    iso, shutter, aperture, importedAt };
+    iso, shutter, aperture, importedAt, focal, lens, rating, favorite, album, tags, trash, sessionName } = entry;
+  return { remoteOnly: !!entry.remote, id, name, label, group, date, width, height, size, type, orientation, model,
+    iso, shutter, aperture, importedAt, focal, lens, rating, favorite, album, tags, trash, sessionName };
 }
 
 async function loadState() {
   const root = app.getPath('userData');
   await fs.mkdir(root, { recursive: true });
-  stateFile = path.join(root, 'biblioteca.json');
-  try {
-    const saved = JSON.parse(await fs.readFile(stateFile, 'utf8'));
-    if (saved.version !== 1 || !Array.isArray(saved.index)) {
-      throw new Error('El formato del catálogo local no es compatible.');
-    }
-    return saved;
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
-  return { version: 1, destination: path.join(app.getPath('pictures'), 'Importaciones de cámara'), index: [] };
+  thumbnails = path.join(root,'miniaturas');
+  await fs.mkdir(thumbnails,{recursive:true});
+  const {Catalogo} = require('./catalogo.cjs');
+  catalog = new Catalogo(root);
+  await catalog.migrate(root,path.join(app.getPath('pictures'),'Importaciones de cámara'));
+  return { destination: catalog.get('destination') };
 }
 
-function updateState(change) {
-  const next = stateQueue.then(async () => {
-    const data = change(state);
-    const temp = stateFile + '.tmp';
-    await fs.writeFile(temp, JSON.stringify(data, null, 2), { mode: 0o600 });
-    await fs.rename(temp, stateFile);
-    state = data;
-    return data;
-  });
-  stateQueue = next.catch(() => {});
-  return next;
+function media(id) { return active?.items.get(id) || catalog.find(id); }
+
+async function cachedPreview(entry,large) {
+  const signal = currentPreview.signal;
+  if (large || !entry.hash || entry.type==='video') return readPreview(entry,large,signal);
+  const target = path.join(thumbnails,entry.hash+'.jpg');
+  const cached = await fs.readFile(target).catch(()=>null);
+  if (cached) return {bytes:cached,orientation:entry.thumbOrientation};
+  const result = await readPreview(entry,false,signal);
+  const image = nativeImage.createFromBuffer(Buffer.from(result.bytes));
+  if (!image.isEmpty()) {
+    const {width,height} = image.getSize();
+    const small = Math.max(width,height)>440 ? image.resize(width>height?{width:440}:{height:440}) : image;
+    result.bytes = small.toJPEG(84);
+    if (!result.orientation || result.orientation===1) await fs.writeFile(target,result.bytes,{flag:'wx'}).catch(()=>{});
+  }
+  return result;
 }
 
 function bind(channel, handler) {
@@ -89,7 +91,7 @@ async function clearActive() {
   currentPreview = new AbortController();
   if (active) {
     for (const job of active.jobs.values()) {
-      await removeStaging(job.staging);
+      if (!job.keep) await removeStaging(job.staging);
       usedStaging.delete(job.staging);
     }
   }
@@ -103,13 +105,20 @@ async function openSource(payload) {
   connecting = controller;
   let directory;
   try {
-    if (kind === 'folder') {
+    if (kind === 'folder' || kind === 'card') {
       directory = await pickDirectory('Elige una tarjeta o una carpeta con fotos');
       if (!directory) return null;
     }
     let list;
-    if (kind === 'sony' || kind === 'recipe') list = await connectCamera(kind, address, controller.signal);
-    else if (kind === 'folder') list = await localList(directory, controller.signal);
+    if (kind === 'sony' || kind === 'recipe' || kind === 'dlna') list = await connectCamera(kind, address, controller.signal);
+    else if (kind === 'card') list = await scanCard(directory, controller.signal);
+    else if (kind === 'folder') {
+      list = await localList(directory, controller.signal);
+      const real=await fs.realpath(directory);
+      const marker=real.split(path.sep).findIndex(part=>/^(DCIM|MP_ROOT|PRIVATE)$/i.test(part));
+      if (marker>=0) list.readOnlyRoot=real.split(path.sep).slice(0,marker).join(path.sep)+path.sep;
+      else if ((await fs.lstat(path.join(real,'DCIM')).catch(()=>null))?.isDirectory()) list.readOnlyRoot=real;
+    }
     else if (kind === 'usb') list = await cameraUSB(controller.signal, ownedMounts);
     else throw new Error('Selecciona una fuente de fotos.');
     await clearActive();
@@ -126,7 +135,7 @@ async function openSource(payload) {
 }
 
 async function duplicate(root, identity) {
-  const candidates = state.index.filter((item) => item.root === root && item.hash === identity.hash && item.size === identity.size);
+  const candidates = catalog.matches(root,identity);
   for (const item of candidates) {
     try {
       const current = await inspectFile(item.file, item.type);
@@ -138,7 +147,9 @@ async function duplicate(root, identity) {
   return false;
 }
 
-async function importItems(ids) {
+async function importItems(payload) {
+  const {ids,byDate,sessionName} = Array.isArray(payload) ? {ids:payload} : payload;
+  const sessionLabel = String(sessionName||'').replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑ0-9 _-]/g,'').trim().slice(0,60);
   if (!active || connecting) throw new Error('Conecta una fuente de fotos primero.');
   if (importing) throw new Error('Ya hay una importación en curso.');
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100000) throw new Error('Selecciona las fotos que quieres importar.');
@@ -151,17 +162,21 @@ async function importItems(ids) {
     await assertOutsideCard(state.destination, active.readOnlyRoot);
     await fs.mkdir(state.destination, { recursive: true });
     const root = await fs.realpath(state.destination);
-    let job = active.jobs.get(root);
+    const start = Date.now();
+    let transferred = 0;
+    const totalSize = entries.reduce((n,e)=>n+e.size,0);
+    const key = JSON.stringify([root,sessionLabel,!!byDate]);
+    let job = active.jobs.get(key);
     if (!job) {
       const date = new Date();
-      const prefix = 'Sesión ' + date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') +
+      const prefix = (sessionLabel || 'Sesión') + ' ' + date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') +
         '-' + String(date.getDate()).padStart(2, '0') + ' ';
       const directory = await fs.mkdtemp(path.join(root, prefix));
       const staging = path.join(directory, '.parciales');
       await fs.mkdir(staging, { mode: 0o700 });
       usedStaging.add(staging);
       job = { directory, staging };
-      active.jobs.set(root, job);
+      active.jobs.set(key, job);
     }
     for (const [position, entry] of entries.entries()) {
       if (controller.signal.aborted) {
@@ -170,13 +185,62 @@ async function importItems(ids) {
         break;
       }
       try {
+        const space = await fs.statfs(root).catch(()=>null);
+        if (entry.file && catalog.hasSize(root,entry.size)) {
+          const original = await inspectFile(entry.file,entry.type);
+          if (await duplicate(root,original)) {
+            result.skipped++;
+            transferred+=entry.size;
+            continue;
+          }
+        }
+        let required=entry.size;
+        let sessionDir = job.directory;
+        if (byDate && /^\d{4}-\d{2}/.test(entry.date)) {
+          sessionDir = path.join(sessionDir,entry.date.slice(0,4),entry.date.slice(5,7));
+          await fs.mkdir(sessionDir,{recursive:true});
+        }
+        const options = { ...entry, retry:true };
+        let staging = job.staging;
+        let resumeKey;
+        if (entry.remote && entry.size) {
+          resumeKey = 'part:'+createHash('sha256').update(JSON.stringify([root,entry.remote.href,entry.name,entry.size,entry.date])).digest('hex');
+          const saved = JSON.parse(catalog.get(resumeKey)||'null');
+          if (saved && path.dirname(path.dirname(saved.dir))===root && path.basename(saved.dir)==='.parciales' &&
+              await fs.realpath(saved.dir).catch(()=>null)===saved.dir &&
+              (await fs.lstat(path.join(saved.dir,saved.id+'.part')).catch(()=>null))?.isFile()) {
+            staging=saved.dir;
+            const partial=await fs.stat(path.join(staging,saved.id+'.part'));
+            if (partial.size<required) required-=partial.size;
+            options.id=saved.id;
+            options.validator=saved.etag;
+            options.ranges=true;
+          }
+          options.resume = etag=>{
+            usedStaging.delete(staging);
+            if (staging===job.staging) job.keep=true;
+            catalog.set(resumeKey,JSON.stringify({dir:staging,id:options.id,etag}));
+          };
+        }
+        if (space && space.bavail*space.bsize < required) throw new Error('Espacio insuficiente en el destino.');
         const item = await saveEntry({
-          entry, staging: job.staging, sessionDir: job.directory, signal: controller.signal,
-          progress: (bytes, size) => sendUpdate({ position: position + 1, total: entries.length, name: entry.name, bytes, size }),
+          entry:options, staging, sessionDir, signal: controller.signal,
+          progress: (bytes, size) => {
+            const speed = (transferred+bytes)*1000/Math.max(1,Date.now()-start);
+            sendUpdate({position:position+1,total:entries.length,name:entry.name,bytes,size,speed,
+              left:speed && totalSize ? Math.max(0,Math.round((totalSize-transferred-bytes)/speed)):null});
+          },
           findDuplicate: (identity) => duplicate(root, identity)
         });
+        transferred += entry.size;
+        if (resumeKey && catalog.get(resumeKey)) catalog.db.prepare('DELETE FROM config WHERE key=?').run(resumeKey);
+        if (staging!==job.staging) await fs.rmdir(staging).catch(()=>{});
+        if (job.keep && !(await fs.readdir(job.staging)).length) {
+          job.keep=false;
+          usedStaging.add(job.staging);
+        }
         if (item) {
-          await updateState((current) => ({ ...current, index: [{ ...item, root }, ...current.index] }));
+          catalog.put({...item,root,sessionName:path.basename(job.directory)});
           result.copied++;
         } else {
           result.skipped++;
@@ -200,6 +264,21 @@ async function removeStaging(staging) {
 }
 
 function setupHandlers() {
+  bind('updates', async ()=>{
+    const result = await net.fetch('https://api.github.com/repos/SebastianDeJesusHdz2/Fotiva/releases/latest',
+      { signal:AbortSignal.timeout(10000) });
+    if (!result.ok) throw new Error('No se pudo consultar GitHub.');
+    const {tag_name:tag}=await result.json();
+    if (!/^v?\d+\.\d+\.\d+$/.test(tag)) throw new Error('Versión no reconocida.');
+    const next=tag.replace(/^v/,'').split('.').map(Number), local=app.getVersion().split('.').map(Number);
+    const diff=next.findIndex((n,i)=>n!==local[i]);
+    if(diff>=0 && next[diff]>local[diff]) {
+      const answer=await dialog.showMessageBox(mainWindow,{message:'Disponible '+tag,buttons:['Abrir descargas','Cancelar'],cancelId:1});
+      if(answer.response===0) await shell.openExternal('https://github.com/SebastianDeJesusHdz2/Fotiva/releases/latest');
+      return 'Versión disponible '+tag;
+    }
+    return 'Estás usando la versión '+app.getVersion();
+  });
   bind('initial', () => ({ destination: state.destination }));
   bind('source:open', openSource);
   bind('destination:choose', async () => {
@@ -207,7 +286,8 @@ function setupHandlers() {
     const destination = await pickDirectory('Elige dónde guardar las fotos');
     if (destination) {
       await assertOutsideCard(destination, active?.readOnlyRoot);
-      await updateState((current) => ({ ...current, destination }));
+      catalog.set('destination',destination);
+      state.destination=destination;
     }
     return destination;
   });
@@ -217,26 +297,52 @@ function setupHandlers() {
     const error = await shell.openPath(state.destination);
     if (error) throw new Error(error);
   });
-  bind('library:list', async () => {
-    const photos = [];
-    for (const entry of state.index) {
-      const info = await fs.lstat(entry.file).catch(() => null);
-      if (info?.isFile()) photos.push({ ...visible(entry), group: entry.id });
-    }
-    return photos;
+  bind('library:list', () => catalog.all().map(entry=>({...visible(entry),group:entry.id})));
+  bind('library:mark', ({ids,changes})=>{
+    const fields = {};
+    for (const key of ['favorite','trash']) if (typeof changes[key]==='boolean') fields[key]=changes[key];
+    for (const key of ['album','tags']) if (typeof changes[key]==='string') fields[key]=changes[key].trim().slice(0,160);
+    if (Number.isInteger(changes.rating) && changes.rating>=0 && changes.rating<=5) fields.rating=changes.rating;
+    catalog.db.exec('BEGIN');
+    try {
+      for (const id of ids) { const entry=catalog.find(id); if(entry) catalog.put({...entry,...fields}); }
+      catalog.db.exec('COMMIT');
+    } catch(e) {catalog.db.exec('ROLLBACK');throw e;}
+    return fields;
+  });
+  bind('photo:raw', async id=>{
+    const entry=media(id);
+    if (!entry?.file || entry.type!=='arw' || entry.size>200*1024*1024) throw new Error('Importa el RAW para revelarlo.');
+    const stat=await fs.lstat(entry.file);
+    if (!stat.isFile() || stat.size!==entry.size) throw new Error('El original cambió.');
+    return new Uint8Array(await fs.readFile(entry.file));
+  });
+  bind('photo:edited',async ({id,bytes,format})=>{
+    const item=catalog.find(id);
+    if (!item || !['jpg','png','webp'].includes(format) || !(bytes instanceof Uint8Array) || bytes.length>256*1024*1024) throw new Error('Exportación no válida.');
+    const out=await dialog.showSaveDialog(mainWindow,{defaultPath:path.join(state.destination,path.parse(item.name).name+'-editada.'+format)});
+    if (out.canceled) return false;
+    await assertOutsideCard(out.filePath,active?.readOnlyRoot);
+    const target = out.filePath.toLowerCase().endsWith('.'+format) ? out.filePath : out.filePath+'.'+format;
+    const temporary=path.join(path.dirname(target),'.fotiva-'+randomUUID()+'.tmp');
+    try {
+      await fs.writeFile(temporary,bytes,{flag:'wx'});
+      await fs.copyFile(temporary,target,fs.constants.COPYFILE_EXCL);
+    } finally { await fs.rm(temporary,{force:true}); }
+    return true;
   });
   bind('photo:reveal', (id) => {
-    const entry = state.index.find((item) => item.id === id);
+    const entry = catalog.find(id);
     if (entry) shell.showItemInFolder(entry.file);
   });
   bind('photo:preview', async ({ id, large }) => {
-    const item = active?.items.get(id) || state.index.find((entry) => entry.id === id);
+    const item = active?.items.get(id) || catalog.find(id);
     if (!item) throw new Error('La foto ya no está disponible.');
-    const result = await readPreview(item, Boolean(large), currentPreview.signal);
+    const result = await cachedPreview(item, Boolean(large));
     return { bytes: new Uint8Array(result.bytes), orientation: result.orientation };
   });
   bind('photo:export-preview', async (id) => {
-    const entry = active?.items.get(id) || state.index.find((item) => item.id === id);
+    const entry = active?.items.get(id) || catalog.find(id);
     if (!entry) throw new Error('La foto ya no está disponible.');
     const result = await dialog.showSaveDialog(mainWindow, { title: 'Guardar copia JPEG de la vista',
       defaultPath: path.join(state.destination, path.parse(entry.name).name + '-vista.jpg'),
@@ -287,6 +393,11 @@ async function startup() {
   session.defaultSession.setPermissionCheckHandler(() => false);
   Menu.setApplicationMenu(null);
   state = await loadState();
+  protocol.handle('fotiva', async request=>{
+    const entry=media(new URL(request.url).pathname.slice(1));
+    if (!entry?.file || entry.type!=='video' || !(await fs.lstat(entry.file).catch(()=>null))?.isFile()) return new Response(null,{status:404});
+    return net.fetch(pathToFileURL(entry.file).href,{headers:request.headers});
+  });
   setupHandlers();
   await createWindow();
 }

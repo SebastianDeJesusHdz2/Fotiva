@@ -79,6 +79,12 @@ async function automaticAddresses(signal, interfaces = networkInterfaces()) {
 }
 
 async function connectCamera(kind, address, signal) {
+  if (kind === 'dlna') {
+    const endpoint = new URL(address);
+    if (endpoint.protocol !== 'http:' || endpoint.username || endpoint.password) throw new Error('Usa una URL HTTP de la cámara local.');
+    cameraUrl(endpoint.hostname, Number(endpoint.port) || 80);
+    return sonyList(endpoint, signal, true);
+  }
   const sony = kind === 'sony';
   const getCatalog = sony ? sonyList : recipeLabList;
   const port = sony ? 64321 : 8080;
@@ -89,7 +95,13 @@ async function connectCamera(kind, address, signal) {
   }
   async function tryAddress(candidate, probeSignal) {
     const base = cameraUrl(candidate, port);
-    const catalog = await getCatalog(base, probeSignal);
+    let catalog;
+    try { catalog = await getCatalog(base, probeSignal); }
+    catch (error) {
+      if (!['ECONNRESET','ETIMEDOUT','ECONNREFUSED'].includes(error.code)) throw error;
+      await require('node:timers/promises').setTimeout(800, null, { signal: probeSignal });
+      catalog = await getCatalog(base, probeSignal);
+    }
     return { ...catalog, address: candidate };
   }
   if (addresses.length === 1) return tryAddress(addresses[0], signal);

@@ -18,14 +18,7 @@ async function inspectFile(file, type) {
   if (!info.isFile()) throw new Error('El archivo de origen cambió.');
   const input = await fs.open(file, 'r');
   try {
-    const header = Buffer.alloc(4);
-    await input.read(header, 0, header.length, 0);
-    if (!expectedMagic(header, type)) throw new Error('El contenido no corresponde al formato ' + type.toUpperCase() + '.');
-    if (type === 'jpg' && info.size >= 4) {
-      const tail = Buffer.alloc(Math.min(info.size, 65536));
-      await input.read(tail, 0, tail.length, info.size - tail.length);
-      if (!tail.includes(Buffer.from('ffd9', 'hex'))) throw new Error('El JPEG quedó incompleto.');
-    }
+    await require('./validar.cjs').validar(input, info.size, type);
   } finally {
     await input.close();
   }
@@ -34,10 +27,20 @@ async function inspectFile(file, type) {
   return { size: info.size, hash: hash.digest('hex') };
 }
 
+async function exifHeader(file) {
+  const input=await fs.open(file,'r');
+  try {
+    const bytes=Buffer.alloc(Math.min((await input.stat()).size,2*1024*1024));
+    const {bytesRead}=await input.read(bytes,0,bytes.length,0);
+    return bytes.subarray(0,bytesRead);
+  } finally { await input.close(); }
+}
+
 async function metadata(file, type, fallback) {
-  const tags = await exifr.parse(file, [
+  if (type === 'video') return { type, date:fallback.date, width:fallback.width, height:fallback.height };
+  const tags = await exifr.parse(await exifHeader(file), [
     'DateTimeOriginal', 'CreateDate', 'ExifImageWidth', 'ExifImageHeight', 'ImageWidth',
-    'ImageHeight', 'Orientation', 'Model', 'ISO', 'ExposureTime', 'FNumber'
+    'ImageHeight', 'Orientation', 'Model', 'ISO', 'ExposureTime', 'FNumber', 'FocalLength', 'LensModel'
   ]).catch(() => null);
   const capture = tags?.DateTimeOriginal || tags?.CreateDate;
   return { type, date: capture instanceof Date && !Number.isNaN(capture.getTime()) ? capture.toISOString() : fallback.date,
@@ -46,17 +49,25 @@ async function metadata(file, type, fallback) {
     orientation: typeof tags?.Orientation === 'string' ? tags.Orientation : undefined,
     model: typeof tags?.Model === 'string' ? tags.Model : undefined,
     iso: Number(tags?.ISO) || undefined, shutter: Number(tags?.ExposureTime) || undefined,
-    aperture: Number(tags?.FNumber) || undefined };
+    lens: tags?.LensModel, focal: Number(tags?.FocalLength) || undefined, aperture: Number(tags?.FNumber) || undefined };
 }
 
 async function readPreview(entry, large, signal) {
+  if (entry.type === 'video') {
+    if (!large && entry.thumb) {
+      const bytes = await collect(await request(entry.thumb,{signal}), 3*1024*1024);
+      if (expectedMagic(bytes,'jpg')) return {bytes};
+    }
+    throw new Error('Importa el vídeo para abrirlo desde la biblioteca.');
+  }
   if (entry.file) {
     const stat = await fs.lstat(entry.file);
     if (!stat.isFile()) throw new Error('El archivo ya no está disponible.');
     if (entry.type === 'arw' || !large) {
-      const thumbnail = await exifr.thumbnail(entry.file).catch(() => null);
+      const header = await exifHeader(entry.file);
+      const thumbnail = await exifr.thumbnail(header).catch(() => null);
       if (thumbnail && expectedMagic(Buffer.from(thumbnail), 'jpg')) {
-        const orientation = await exifr.orientation(entry.file).catch(() => 1);
+        const orientation = await exifr.orientation(header).catch(() => 1);
         return { bytes: thumbnail, orientation };
       }
       if (entry.type === 'arw') throw new Error('El RAW no tiene una vista JPEG legible.');
@@ -100,7 +111,19 @@ async function copyEntry(entry, partial, signal, progress) {
     input = createReadStream(entry.file, { signal });
   } else {
     const headers = offset ? { Range: 'bytes=' + offset + '-' } : {};
+    if (offset && entry.validator) headers['If-Range'] = entry.validator;
     input = await request(entry.remote, { signal, headers });
+    if (input.statusCode === 206 && entry.validator && input.headers.etag !== entry.validator) {
+      input.destroy();
+      await fs.rm(partial,{force:true});
+      throw new Error('El archivo remoto cambió. Reintenta desde el principio.');
+    }
+    const etag = input.headers.etag;
+    if (entry.resume && etag && /^"[^"]+"$/.test(etag) && expected && (!offset || entry.validator === etag)) {
+      entry.validator = etag;
+      entry.ranges = true;
+      entry.resume(etag);
+    }
     if (input.statusCode === 206) {
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(input.headers['content-range'] || '');
       if (!offset || !range || Number(range[1]) !== offset ||
@@ -185,7 +208,13 @@ async function publish(partial, directory, name) {
 
 async function saveEntry({ entry, staging, sessionDir, signal, progress, findDuplicate }) {
   const partial = path.join(staging, entry.id + '.part');
-  await copyEntry(entry, partial, signal, progress);
+  for (let attempt=0;;attempt++) {
+    try { await copyEntry(entry, partial, signal, progress); break; }
+    catch(error) {
+      if (!entry.retry || attempt || signal.aborted || !['ECONNRESET','ETIMEDOUT','EPIPE','ERR_STREAM_PREMATURE_CLOSE'].includes(error.code)) throw error;
+      await require('node:timers/promises').setTimeout(800,null,{signal});
+    }
+  }
   let identity;
   try {
     identity = await inspectFile(partial, entry.type);
@@ -201,7 +230,7 @@ async function saveEntry({ entry, staging, sessionDir, signal, progress, findDup
   const tags = await metadata(partial, entry.type, entry);
   signal?.throwIfAborted();
   const file = await publish(partial, sessionDir, entry.name);
-  return { id: randomUUID(), ...identity, ...tags, name: path.basename(file), file, label: entry.label,
+  return { id: randomUUID(), ...identity, ...tags, sourceGroup: entry.group, name: path.basename(file), file, label: entry.label,
     importedAt: new Date().toISOString() };
 }
 

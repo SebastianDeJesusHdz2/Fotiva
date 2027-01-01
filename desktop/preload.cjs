@@ -7,11 +7,15 @@ async function call(channel, payload) {
 }
 
 contextBridge.exposeInMainWorld('studio', {
+  updates: () => call('updates'),
   initial: () => call('initial'),
   connect: (data) => call('source:open', data),
   chooseDestination: () => call('destination:choose'),
   openDestination: () => call('destination:open'),
   library: () => call('library:list'),
+  mark: (ids,changes) => call('library:mark',{ids,changes}),
+  raw: id => call('photo:raw',id),
+  edited: (id,bytes,format) => call('photo:edited',{id,bytes,format}),
   preview: (id, large) => call('photo:preview', { id, large }),
   exportPreview: (id) => call('photo:export-preview', id),
   reveal: (id) => call('photo:reveal', id),

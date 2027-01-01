@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Fotiva
-Comment=Importa y revisa fotos de tu Sony α6000
+Comment=Importa fotos y vídeos desde tu cámara
 Exec=Fotiva
 Icon=org.fotiva.Fotiva
 Terminal=false

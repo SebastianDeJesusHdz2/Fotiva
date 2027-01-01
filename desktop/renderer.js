@@ -89,12 +89,16 @@ function groupPhotos(photos) {
 }
 
 function visiblePhotos() {
-  return state.photos.filter((photo) => $('filter-'+photo.type).checked);
+  const types=new Set(['jpg','arw','video'].filter(type=>$('filter-'+type).checked));
+  return state.photos.filter(photo=>types.has(photo.type));
 }
 
-function updateSelection() {
+let selectionBytes=0;
+function updateSelection(delta) {
+  if(delta===undefined) selectionBytes=state.photos.reduce((sum,p)=>sum+(state.selected.has(p.id)?p.size:0),0);
+  else selectionBytes+=delta;
   const count = state.selected.size;
-  $('selected-size').textContent=readableBytes(state.photos.reduce((sum,p)=>sum+(state.selected.has(p.id)?p.size:0),0));
+  $('selected-size').textContent=readableBytes(selectionBytes);
   $('import-start').disabled = state.busy || !count;
   $('import-start').textContent = count ? 'Importar (' + count + ')' : 'Importar selección';
 }
@@ -179,7 +183,7 @@ function photoCard(group, local) {
     checkbox.addEventListener('change', () => {
       if (checkbox.checked) state.selected.add(photo.id);
       else state.selected.delete(photo.id);
-      updateSelection();
+      updateSelection(checkbox.checked?photo.size:-photo.size);
     });
     const format = textElement('label', '', 'format-option');
     format.append(checkbox, document.createTextNode(details));
@@ -207,9 +211,9 @@ function photoCard(group, local) {
 
 function renderGrid(grid, more, photos, limit, local) {
   cleanPreviews(grid);
-  const groups=groupPhotos(photos);
+  const groups=local?photos:groupPhotos(photos);
   const from=Math.max(0,limit-72);
-  grid.replaceChildren(...groups.slice(from,limit).map(group=>photoCard(group,local)));
+  grid.replaceChildren(...groups.slice(from,limit).map(group=>photoCard(local?[group]:group,local)));
   more.hidden=limit>=groups.length;
   more.textContent='Siguiente página →';
   const back=$(more.id+'-back');
@@ -330,6 +334,7 @@ $('connect-form').addEventListener('submit', async (event) => {
   }
 });
 for (const id of ['filter-jpg', 'filter-arw','filter-video']) $(id).addEventListener('change', () => {
+  state.sourceLimit=72;
   const shown = new Set(visiblePhotos().map((photo) => photo.id));
   state.selected = new Set([...state.selected].filter((id) => shown.has(id)));
   sourceGrid();

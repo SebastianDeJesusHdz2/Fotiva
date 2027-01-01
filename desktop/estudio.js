@@ -22,30 +22,53 @@ for (const kind of ['source','library']) {
   };
 }
 
+let indexedLibrary, ordered, lastQuery, lastResult;
+const searchText=new WeakMap();
+const normalizeSearch=value=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+
 function libraryItems() {
+  if(indexedLibrary!==state.library) {
+    indexedLibrary=state.library;
+    ordered=[...indexedLibrary].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+    lastQuery=null;
+    refreshAlbums();
+  }
   const scope=$('scope').value, date=$('calendar').value;
-  const words=$('query').value.toLowerCase().trim().split(/\s+/);
-  const photos=state.library.filter(p=>{
+  const query=normalizeSearch($('query').value.trim());
+  const key=JSON.stringify([scope,date,query]);
+  if(key===lastQuery) return lastResult;
+  const words=query.split(/\s+/);
+  const photos=ordered.filter(p=>{
     if (!!p.trash !== (scope==='trash')) return false;
     if (scope==='favorite' && !p.favorite) return false;
     if (['jpg','video','arw'].includes(scope) && p.type!==scope) return false;
     if (date && !p.date?.startsWith(date)) return false;
     if (scope.startsWith('album:') && p.album!==scope.slice(6)) return false;
-    const text=[p.name,p.label,p.model,p.lens,p.date,p.album,p.tags,p.sessionName,p.rating+'★',
-      'ISO '+(p.iso||''),p.aperture?'f/'+p.aperture:'',p.focal+'mm'].join(' ').toLowerCase();
+    if(!query) return true;
+    if(!searchText.has(p)) searchText.set(p,normalizeSearch([p.name,p.label,p.model,p.lens,p.date,p.album,p.tags,p.sessionName,p.rating+'★',
+      'ISO '+(p.iso||''),p.aperture?'f/'+p.aperture:'',p.focal+'mm'].join(' ')));
+    const text=searchText.get(p);
     return words.every(w=>text.includes(w));
-  }).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  });
+  lastQuery=key;
+  lastResult=photos;
   if(scope!=='similar') return photos;
   const stills=photos.filter(p=>p.type!=='video');
-  return stills.filter((p,i)=>[stills[i-1],stills[i+1]].some(q=>q && q.model===p.model &&
+  lastResult=stills.filter((p,i)=>[stills[i-1],stills[i+1]].some(q=>q && q.model===p.model &&
     q.type===p.type && Math.abs(Date.parse(q.date)-Date.parse(p.date))<=2000));
+  return lastResult;
 }
 
 async function mark(ids,changes) {
   try {
     const saved=await ui.mark(ids,changes);
     const map=new Set(ids);
-    for(const p of state.library) if(map.has(p.id)) Object.assign(p,saved);
+    for(const p of state.library) if(map.has(p.id)) {
+      Object.assign(p,saved);
+      searchText.delete(p);
+    }
+    lastQuery=null;
+    refreshAlbums();
     if ('trash' in changes) selected.clear();
     renderLibrary();
   } catch(error) {notice(error.message,true);}
@@ -56,6 +79,9 @@ function updateBatch() {
   $('marked').textContent=selected.size+' seleccionados';
   $('compare').disabled=selected.size!==2 || selectedItems().some(p=>p.type==='video');
   $('discard').textContent=$('scope').value==='trash'?'Restaurar':'Papelera';
+}
+
+function refreshAlbums() {
   const scope=$('scope'), old=scope.value;
   for(const o of [...scope.options]) if(o.value.startsWith('album:')) o.remove();
   for(const name of new Set(state.library.map(p=>p.album).filter(Boolean))) scope.add(new Option(name,'album:'+name));
@@ -71,7 +97,7 @@ function decorateCard(card,info,p) {
   tick.checked=selected.has(p.id);
   tick.setAttribute('aria-label','Seleccionar '+p.name);
   tick.onclick=e=>{
-    const photos=libraryItems();
+    const photos=e.shiftKey?libraryItems():[];
     const a=photos.findIndex(x=>x.id===lastMarked), b=photos.indexOf(p);
     const range=e.shiftKey && a>=0?photos.slice(Math.min(a,b),Math.max(a,b)+1):[p];
     for(const item of range) tick.checked?selected.add(item.id):selected.delete(item.id);
@@ -123,34 +149,6 @@ function statistics() {
 $('stats').onclick=()=>{ $('summary').hidden=!$('summary').hidden; statistics(); };
 $('theme').onclick=()=>localStorage.light=document.body.classList.toggle('light')?'1':'0';
 document.body.classList.toggle('light',localStorage.light==='1');
-const wall=document.createElement('img');
-wall.className='wall';
-document.body.prepend(wall);
-function applyWall() {
-  wall.hidden=!localStorage.wall || localStorage.hiddenWall==='1';
-  $('opacity').hidden=wall.hidden;
-  if(!wall.hidden) wall.src=localStorage.wall;
-  wall.style.opacity=Number($('opacity').value)/100;
-}
-$('opacity').value=localStorage.opacity||22;
-$('opacity').oninput=()=>{localStorage.opacity=$('opacity').value;applyWall();};
-$('background').title='Elegir imagen · clic derecho para ocultar o mostrar';
-$('background').onclick=()=>$('wall').click();
-$('background').oncontextmenu=e=>{e.preventDefault();localStorage.hiddenWall=wall.hidden?'0':'1';applyWall();};
-$('wall').onchange=async e=>{
-  const file=e.target.files[0];
-  if(!file) return;
-  try {
-    const bitmap=await createImageBitmap(file);
-    const scale=Math.min(1,1920/Math.max(bitmap.width,bitmap.height));
-    const c=document.createElement('canvas'); c.width=bitmap.width*scale; c.height=bitmap.height*scale;
-    c.getContext('2d').drawImage(bitmap,0,0,c.width,c.height);
-    bitmap.close();
-    localStorage.wall=c.toDataURL('image/jpeg',.78); localStorage.hiddenWall='0'; applyWall();
-  } catch { notice('No se pudo cargar el fondo.', true); }
-};
-applyWall();
-
 function beginView(p,local) {
   current=p;localView=local;original=null;turns=0;zoom=1;
   rawWorker?.dispose();rawWorker=null;

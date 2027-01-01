@@ -188,3 +188,14 @@ input[type=range] {accent-color:var(--lime);padding:0;border:0;width:100%}
 .play-badge { position:absolute; background:#101215ad;color:white;border-radius:50%;padding:10px 12px }
 .camera { min-width:0; overflow-wrap:anywhere }
 .camera strong { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+
+#wall-options { padding:22px; width:min(350px,92vw) }
+#wall-options[open] { display:grid; gap:12px }
+#wall-options form {display:flex;justify-content:space-between}
+#wall-count { overflow-wrap:anywhere }
+#wall-intensity { display:block; font-size:.78rem; color:var(--muted); margin:12px 4px }
+#wall-value { float:right }
+#wall-intensity #opacity { display:block; height:16px; padding:0; margin:6px 0; background:none; border:0 }
+body.with-wall .sidebar { background:color-mix(in srgb,var(--side) 76%,transparent) }
+body.with-wall .connect-card, body.with-wall .photo-card { background:color-mix(in srgb,var(--card) 78%,transparent) }
+body.with-wall .page-header { text-shadow:0 1px 4px var(--base) }

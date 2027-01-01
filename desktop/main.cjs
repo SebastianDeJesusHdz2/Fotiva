@@ -264,6 +264,22 @@ async function removeStaging(staging) {
 }
 
 function setupHandlers() {
+  const {Fondos}=require('./fondos.cjs');
+  const backgrounds=new Fondos(catalog,app.getPath('documents'),app.getPath('home'));
+  bind('wall', async ({action,value})=>{
+    if (!['initial','auto','next','show','hide','opacity','file','folder'].includes(action)) throw Error('Acción no válida.');
+    if (action==='file' || action==='folder') {
+      const folder=action==='folder';
+      const selection=await dialog.showOpenDialog(mainWindow,{
+        title:folder?'Carpeta de fondos':'Elegir fondo',
+        properties:[folder?'openDirectory':'openFile'],
+        filters:folder?[]:[{name:'Imágenes',extensions:['jpg','jpeg','png','webp']}]
+      });
+      if(selection.canceled) return null;
+      return backgrounds.read(action,selection.filePaths[0]);
+    }
+    return backgrounds.read(action,value);
+  });
   bind('updates', async ()=>{
     const result = await net.fetch('https://api.github.com/repos/SebastianDeJesusHdz2/Fotiva/releases/latest',
       { signal:AbortSignal.timeout(10000) });

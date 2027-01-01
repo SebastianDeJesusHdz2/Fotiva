@@ -10,20 +10,26 @@ class Catalogo {
       CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,root TEXT,hash TEXT,size INTEGER,data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS by_hash ON media(root,hash,size);
       CREATE INDEX IF NOT EXISTS by_size ON media(root,size);`);
-    this.insert = this.db.prepare('INSERT OR REPLACE INTO media VALUES(?,?,?,?,?)');
+    this.insert = this.db.prepare('INSERT INTO media VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,hash=excluded.hash,size=excluded.size,data=excluded.data');
+    this.readConfig = this.db.prepare('SELECT value FROM config WHERE key=?');
+    this.writeConfig = this.db.prepare('INSERT OR REPLACE INTO config VALUES(?,?)');
+    this.byId = this.db.prepare('SELECT data FROM media WHERE id=?');
+    this.byHash = this.db.prepare('SELECT data FROM media WHERE root=? AND hash=? AND size=?');
+    this.bySize = this.db.prepare('SELECT 1 FROM media WHERE root=? AND size=? LIMIT 1');
+    this.readAll = this.db.prepare('SELECT data FROM media ORDER BY rowid DESC');
   }
-  get(key) { return this.db.prepare('SELECT value FROM config WHERE key=?').get(key)?.value; }
-  set(key,value) { this.db.prepare('INSERT OR REPLACE INTO config VALUES(?,?)').run(key,value); }
+  get(key) { return this.readConfig.get(key)?.value; }
+  set(key,value) { this.writeConfig.run(key,value); }
   put(item) { this.insert.run(item.id,item.root,item.hash,item.size,JSON.stringify(item)); }
   find(id) {
-    const row = this.db.prepare('SELECT data FROM media WHERE id=?').get(id);
+    const row = this.byId.get(id);
     return row && JSON.parse(row.data);
   }
   matches(root,{hash,size}) {
-    return this.db.prepare('SELECT data FROM media WHERE root=? AND hash=? AND size=?').all(root,hash,size).map(r=>JSON.parse(r.data));
+    return this.byHash.all(root,hash,size).map(r=>JSON.parse(r.data));
   }
-  hasSize(root,size) { return this.db.prepare('SELECT 1 FROM media WHERE root=? AND size=? LIMIT 1').get(root,size); }
-  all() { return this.db.prepare('SELECT data FROM media ORDER BY rowid DESC').all().map(r=>JSON.parse(r.data)); }
+  hasSize(root,size) { return this.bySize.get(root,size); }
+  all() { return this.readAll.all().map(r=>JSON.parse(r.data)); }
   async migrate(root,destination) {
     if (this.get('destination')) return;
     const old = await fs.readFile(path.join(root,'biblioteca.json'),'utf8').catch(e=>{

@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <script src="renderer.js" defer></script>
   <script src="estudio.js" defer></script>
+  <script src="fondos.js" defer></script>
 </head>
 <body>
   <aside class="sidebar">
@@ -22,9 +23,11 @@
     <div class="side-bottom">
       <button class="link" id="updates" title="Buscar actualizaciones en GitHub">↻</button>
       <button class="link" id="theme">◐ Tema</button>
-      <button class="link" id="background">▧ Fondo</button>
-      <input type="file" id="wall" accept="image/png,image/jpeg,image/webp" hidden>
-      <input type="range" id="opacity" min="0" max="70" value="22" title="Visibilidad del fondo" hidden>
+      <button class="link" id="background" title="Cambiar fondo · Ctrl+B">▧ Fondo</button>
+      <button class="link" id="wall-settings" title="Configurar fondos" aria-label="Configurar fondos">•••</button>
+      <label id="wall-intensity" hidden>Visibilidad <output id="wall-value"></output>
+        <input type="range" id="opacity" min="0" max="70" value="32" aria-label="Visibilidad del fondo">
+      </label>
       <div id="connection-state" class="connection" role="status">Sin conexión</div>
       <div class="destination">
         <small>Carpeta de destino</small>
@@ -119,6 +122,15 @@
     <div id="status" role="status" hidden></div>
   </main>
 
+  <dialog id="wall-options">
+    <form method="dialog"><h2>Fondos</h2><button class="link" aria-label="Cerrar">✕</button></form>
+    <p class="hint" id="wall-count">Elige una imagen o una carpeta</p>
+    <button id="wall-file" class="secondary">Elegir imagen…</button>
+    <button id="wall-folder" class="secondary">Elegir carpeta…</button>
+    <button id="wall-auto" class="secondary">Usar fondos de Discord</button>
+    <button id="toggle-wall" class="link">Mostrar fondo</button>
+    <p class="hint">Pulsa Fondo o Ctrl+B para cambiar al azar. Ajusta la visibilidad en la barra lateral.</p>
+  </dialog>
   <dialog id="rename"><form method="dialog"><label id="name-label" for="name"></label><input id="name" maxlength="160"><button value="ok" class="primary">Guardar</button><button value="cancel" class="secondary">Cancelar</button></form></dialog>
   <dialog id="viewer">
     <div class="viewer-bar">

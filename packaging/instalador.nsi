@@ -20,7 +20,7 @@ Section
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
   CreateShortcut "$SMPROGRAMS\Fotiva.lnk" "$INSTDIR\App\Fotiva.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "Fotiva"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "2.0.0"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "2.1.0"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\App\Fotiva.exe"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
 SectionEnd

@@ -7,6 +7,7 @@ async function call(channel, payload) {
 }
 
 contextBridge.exposeInMainWorld('studio', {
+  wall: (action,value) => call('wall',{action,value}),
   updates: () => call('updates'),
   initial: () => call('initial'),
   connect: (data) => call('source:open', data),

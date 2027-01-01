@@ -1,4 +1,4 @@
-# Fotiva 2.0.0
+# Fotiva 2.1.0
 
 Importa fotos y vídeos de una cámara por USB, tarjeta o Wi-Fi. Fotiva está diseñada especialmente para la **Sony α6000 (ILCE-6000)** y también admite otras cámaras que exponen una unidad montada o un servicio compatible. La biblioteca y el editor funcionan localmente sin cuenta.
 
@@ -44,13 +44,24 @@ Las extensiones reconocidas incluyen JPEG, ARW, NEF, CR2, CR3, DNG, RAF, RW2, OR
 
 El editor permite ajustar exposición, sombras, luces, saturación, contraste, temperatura y nitidez, aplicar ajustes preestablecidos, girar y recortar desde el centro. La alerta de exposición solo aparece en la vista previa. Guarda una copia JPG, PNG o WebP con un nombre nuevo. La edición por lotes aplica los ajustes a los JPEG seleccionados y pide el destino de cada copia. Los metadatos originales no se garantizan en las copias editadas.
 
-Los botones inferiores permiten cambiar el tema y elegir un fondo. Haz clic derecho sobre **Fondo** para mostrarlo u ocultarlo. La flecha circular consulta las publicaciones de GitHub bajo demanda.
+### Fondo y tema
+
+Fotiva busca archivos numerados como `1.png`, `2.jpg` o `3.webp` en `Personalizacion/Discord` dentro de Documentos. Las imágenes se leen desde tu equipo y se mantienen en su carpeta original.
+
+- Pulsa **Fondo** o **Ctrl+B** para elegir otra imagen al azar sin repetir la actual.
+- Usa **•••** para seleccionar una imagen, cambiar la carpeta o volver a la detección automática. Se admiten PNG, JPEG y WebP de hasta 40 MB por archivo.
+- Ajusta **Visibilidad** o haz clic derecho en **Fondo** para ocultarlo y volver a mostrarlo. Fotiva recuerda los ajustes al reiniciar.
+- Pulsa **Tema** para alternar entre claro y oscuro. La flecha circular consulta las publicaciones de GitHub bajo demanda.
 
 ## Instalación
 
 En Linux, ejecuta `sh Fotiva-Linux-x86_64.run` para instalar la aplicación en `~/.local/opt/fotiva` y añadirla al menú. Si prefieres usar el archivo portátil, ejecuta `chmod +x Fotiva.AppImage` y ábrelo. En Windows abre el instalador o extrae el ZIP completo y ejecuta Fotiva.exe. La aplicación incluye Electron y LibRaw WASM. Para detectar y montar una cámara usa las herramientas de red y almacenamiento del sistema.
 
 ## Historial de versiones
+
+### [2.1.0](https://github.com/SebastianDeJesusHdz2/Fotiva/releases/tag/v2.1.0)
+
+Se corrigió el bloqueo de las imágenes de fondo, se añadió el cambio aleatorio por carpeta y se guardan las preferencias en el catálogo local. La biblioteca reutiliza búsquedas y consultas, encuentra palabras sin acentos y conserva el orden de importación al editar metadatos. La selección individual calcula el tamaño de forma incremental y los filtros de importación vuelven a la primera página.
 
 ### [2.0.0](https://github.com/SebastianDeJesusHdz2/Fotiva/releases/tag/v2.0.0)
 
@@ -64,6 +75,6 @@ Primera versión para la Sony α6000. Introdujo importación de JPEG y ARW, cone
 
 En Linux, `bash packaging/build.sh` genera los cuatro paquetes y SHA256SUMS.txt en dist. Requiere Bash, curl, GNU coreutils, unzip, zip, mksquashfs y makensis. El script descarga Node, Electron y el runtime AppImage.
 
-Con Node 24, ImageMagick y las dependencias de desktop instaladas, ejecuta `FOTIVA_SYNTHETIC=1 node --test tests/*.test.cjs` para probar transferencias locales y servidores simulados. Para usar una muestra real, ejecuta `bash tests/prepare-fixtures.sh` y después `node --test tests/*.test.cjs`. La validación de 2.0.0 utilizó datos de prueba, sin cámara física. Las capturas muestran imágenes de demostración.
+Con Node 24, ImageMagick y las dependencias de desktop instaladas, ejecuta `FOTIVA_SYNTHETIC=1 node --test tests/*.test.cjs` para probar transferencias locales y servidores simulados. Para usar una muestra real, ejecuta `bash tests/prepare-fixtures.sh` y después `node --test tests/*.test.cjs`. La validación de 2.1.0 utilizó datos de prueba, sin cámara física. Las capturas muestran imágenes de demostración.
 
 Referencias del proyecto: [ImagingEdge4Linux](https://github.com/schorschii/ImagingEdge4Linux), [Recipe Lab](https://github.com/voxivoid/recipe-lab-sony-pmca/blob/v1.17.3/docs/DEVELOPMENT.md#transfer-to-phone) y [LibRaw WASM](https://github.com/ybouane/LibRaw-Wasm).
